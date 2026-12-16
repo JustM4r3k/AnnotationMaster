@@ -24,7 +24,7 @@ def main():
     root.mkdir(parents=True, exist_ok=True)
     manifest_path = root / "model_versions.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
-    keys = ["detector", "segmenter"] + (["classifier"] if args.with_qwen else [])
+    keys = ["detector", "segmenter", "siglip"] + (["classifier"] if args.with_qwen else [])
     for key in keys:
         spec = config["models"][key]
         destination = (root / spec["folder"]).resolve()

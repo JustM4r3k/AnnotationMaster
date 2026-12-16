@@ -67,10 +67,10 @@ class RegressionTests(unittest.TestCase):
         attempts = []
         def recover(previous):
             attempts.append(previous)
-            return 'bad JSON' if previous is None else '{"label":"other_trash","reason":"Shoe"}'
+            return 'bad JSON' if previous is None else '{"label":"Plastic","reason":"Wrapper"}'
         with contextlib.redirect_stdout(io.StringIO()):
             result = a.classify_with_retry(recover, 2)
-            self.assertEqual(result["class_name"], "other_trash")
+            self.assertEqual(result["class_name"], "Plastic")
             self.assertEqual(result["attempts"], 2)
             self.assertEqual(attempts, [None, 'bad JSON'])
             with self.assertRaises(a.QwenClassificationError) as caught:
@@ -137,11 +137,14 @@ class RegressionTests(unittest.TestCase):
                 pass
             def detect(self, image, classes):
                 return [{"box": [3, 3, 8, 8], "score": .8, "phrase": "can",
-                         "category_id": 1, "candidate_classes": [1]}]
+                         "group": "can", "candidate_groups": ["can"]}]
             def segment(self, image, box):
                 mask = np.zeros((image.height, image.width), bool)
                 mask[3:8, 3:8] = True
                 return mask, .9
+            def classify_material(self, image, box):
+                return {"class_name": "Metal", "confidence": .9,
+                        "probabilities": {"Carton": .03, "Glass": .03, "Metal": .9, "Plastic": .04}}
             def classify(self, image, box):
                 return a.classify_with_retry(lambda previous: 'invalid JSON', 2)
         with tempfile.TemporaryDirectory() as temp:

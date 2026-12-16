@@ -1,5 +1,5 @@
 {
-  "description": "Saved first-five pilot output for regression tests; not ground-truth labels.",
+  "description": "Saved first-five pilot output for regression tests; not ground-truth labels. Converted to the four-class format (Carton/Glass/Metal/Plastic); old other_trash -> Plastic.",
   "images": [
     {
       "id": 1,
@@ -39,7 +39,7 @@
   ],
   "annotations": [
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           575,
@@ -58,18 +58,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "broken glass",
         "detector_score": 0.461354,
         "sam_quality": 0.993682,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 1,
       "image_id": 1
     },
     {
-      "category_id": 2,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -88,18 +88,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_bottle",
+        "detector_group": "plastic_bottle",
         "detector_phrase": "crushed plastic bottle",
         "detector_score": 0.384956,
         "sam_quality": 0.904661,
-        "candidate_classes": "plastic_bottle,glass",
+        "candidate_groups": "plastic_bottle,glass",
         "flags": "class_disagreement"
       },
       "id": 2,
       "image_id": 1
     },
     {
-      "category_id": 4,
+      "category_id": 3,
       "segmentation": {
         "size": [
           575,
@@ -118,11 +118,11 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "metal_other",
+        "detector_group": "metal_other",
         "detector_phrase": "metal pull tab",
         "detector_score": 0.351699,
         "sam_quality": 0.916417,
-        "candidate_classes": "glass,metal_other,other_trash,paper_cardboard",
+        "candidate_groups": "glass,metal_other,other_trash,paper_cardboard",
         "flags": "class_disagreement",
         "merged_proposals": 2
       },
@@ -130,7 +130,7 @@
       "image_id": 1
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -149,18 +149,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.336308,
         "sam_quality": 0.90724,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 4,
       "image_id": 1
     },
     {
-      "category_id": 5,
+      "category_id": 1,
       "segmentation": {
         "size": [
           575,
@@ -179,18 +179,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "paper_cardboard",
+        "detector_group": "paper_cardboard",
         "detector_phrase": "piece",
         "detector_score": 0.294618,
         "sam_quality": 0.90458,
-        "candidate_classes": "paper_cardboard",
+        "candidate_groups": "paper_cardboard",
         "flags": ""
       },
       "id": 5,
       "image_id": 1
     },
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           575,
@@ -209,18 +209,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "glass fragment",
         "detector_score": 0.283917,
         "sam_quality": 0.992961,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 6,
       "image_id": 1
     },
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           575,
@@ -239,18 +239,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "glass fragment",
         "detector_score": 0.269979,
         "sam_quality": 0.925154,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 7,
       "image_id": 1
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -269,18 +269,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.258588,
         "sam_quality": 0.859697,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 8,
       "image_id": 1
     },
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           575,
@@ -299,18 +299,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "broken glass",
         "detector_score": 0.2794,
         "sam_quality": 0.988342,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 9,
       "image_id": 2
     },
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           575,
@@ -329,18 +329,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "broken glass",
         "detector_score": 0.270649,
         "sam_quality": 0.961897,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 10,
       "image_id": 2
     },
     {
-      "category_id": 2,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -359,18 +359,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_bottle",
+        "detector_group": "plastic_bottle",
         "detector_phrase": "crushed plastic bottle",
         "detector_score": 0.263202,
         "sam_quality": 0.828555,
-        "candidate_classes": "plastic_bottle",
+        "candidate_groups": "plastic_bottle",
         "flags": ""
       },
       "id": 11,
       "image_id": 2
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -389,11 +389,11 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.374314,
         "sam_quality": 0.904063,
-        "candidate_classes": "other_trash,paper_cardboard",
+        "candidate_groups": "other_trash,paper_cardboard",
         "flags": "class_disagreement",
         "merged_proposals": 1
       },
@@ -401,7 +401,7 @@
       "image_id": 3
     },
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           575,
@@ -420,18 +420,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "broken glass",
         "detector_score": 0.331827,
         "sam_quality": 0.963078,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 13,
       "image_id": 3
     },
     {
-      "category_id": 4,
+      "category_id": 3,
       "segmentation": {
         "size": [
           575,
@@ -450,18 +450,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "metal_other",
+        "detector_group": "metal_other",
         "detector_phrase": "scrap metal",
         "detector_score": 0.291729,
         "sam_quality": 0.898052,
-        "candidate_classes": "metal_other",
+        "candidate_groups": "metal_other",
         "flags": ""
       },
       "id": 14,
       "image_id": 3
     },
     {
-      "category_id": 2,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -480,18 +480,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_bottle",
+        "detector_group": "plastic_bottle",
         "detector_phrase": "crushed plastic bottle",
         "detector_score": 0.515197,
         "sam_quality": 0.958413,
-        "candidate_classes": "can,plastic_bottle",
+        "candidate_groups": "can,plastic_bottle",
         "flags": "class_disagreement"
       },
       "id": 15,
       "image_id": 4
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -510,18 +510,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "discarded shoe rubber glove",
         "detector_score": 0.387635,
         "sam_quality": 0.941597,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 16,
       "image_id": 4
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -540,18 +540,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.335269,
         "sam_quality": 0.884263,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 17,
       "image_id": 4
     },
     {
-      "category_id": 4,
+      "category_id": 3,
       "segmentation": {
         "size": [
           575,
@@ -570,18 +570,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "metal_other",
+        "detector_group": "metal_other",
         "detector_phrase": "metal bottle cap",
         "detector_score": 0.332435,
         "sam_quality": 0.941463,
-        "candidate_classes": "metal_other",
+        "candidate_groups": "metal_other",
         "flags": ""
       },
       "id": 18,
       "image_id": 4
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           575,
@@ -600,18 +600,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt cigarette filter",
         "detector_score": 0.256595,
         "sam_quality": 0.919726,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 19,
       "image_id": 4
     },
     {
-      "category_id": 4,
+      "category_id": 3,
       "segmentation": {
         "size": [
           557,
@@ -630,11 +630,11 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "metal_other",
+        "detector_group": "metal_other",
         "detector_phrase": "metal bottle cap",
         "detector_score": 0.50444,
         "sam_quality": 0.960949,
-        "candidate_classes": "can,glass,metal_other,other_trash,plastic_bottle,plastic_other",
+        "candidate_groups": "can,glass,metal_other,other_trash,plastic_bottle,plastic_other",
         "flags": "class_disagreement",
         "merged_proposals": 1
       },
@@ -642,7 +642,7 @@
       "image_id": 5
     },
     {
-      "category_id": 3,
+      "category_id": 2,
       "segmentation": {
         "size": [
           557,
@@ -661,18 +661,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "glass",
+        "detector_group": "glass",
         "detector_phrase": "broken glass",
         "detector_score": 0.475987,
         "sam_quality": 0.990996,
-        "candidate_classes": "glass",
+        "candidate_groups": "glass",
         "flags": ""
       },
       "id": 21,
       "image_id": 5
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -691,18 +691,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.431468,
         "sam_quality": 0.806156,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 22,
       "image_id": 5
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -721,18 +721,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.410215,
         "sam_quality": 0.820277,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 23,
       "image_id": 5
     },
     {
-      "category_id": 2,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -751,18 +751,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_bottle",
+        "detector_group": "plastic_bottle",
         "detector_phrase": "plastic bottle crushed plastic bottle",
         "detector_score": 0.374717,
         "sam_quality": 0.919408,
-        "candidate_classes": "plastic_bottle,glass,paper_cardboard,other_trash",
+        "candidate_groups": "plastic_bottle,glass,paper_cardboard,other_trash",
         "flags": "class_disagreement"
       },
       "id": 24,
       "image_id": 5
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -781,18 +781,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.307726,
         "sam_quality": 0.624562,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": "low_sam_quality"
       },
       "id": 25,
       "image_id": 5
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -811,18 +811,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "discarded shoe",
         "detector_score": 0.304457,
         "sam_quality": 0.938539,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": ""
       },
       "id": 26,
       "image_id": 5
     },
     {
-      "category_id": 6,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -841,18 +841,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_other",
+        "detector_group": "plastic_other",
         "detector_phrase": "plastic bottle cap",
         "detector_score": 0.266363,
         "sam_quality": 0.934335,
-        "candidate_classes": "plastic_other",
+        "candidate_groups": "plastic_other",
         "flags": ""
       },
       "id": 27,
       "image_id": 5
     },
     {
-      "category_id": 7,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -871,18 +871,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "other_trash",
+        "detector_group": "other_trash",
         "detector_phrase": "cigarette butt",
         "detector_score": 0.265766,
         "sam_quality": 0.592439,
-        "candidate_classes": "other_trash",
+        "candidate_groups": "other_trash",
         "flags": "low_sam_quality"
       },
       "id": 28,
       "image_id": 5
     },
     {
-      "category_id": 6,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -901,18 +901,18 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_other",
+        "detector_group": "plastic_other",
         "detector_phrase": "plastic straw",
         "detector_score": 0.256669,
         "sam_quality": 0.851693,
-        "candidate_classes": "plastic_other",
+        "candidate_groups": "plastic_other",
         "flags": ""
       },
       "id": 29,
       "image_id": 5
     },
     {
-      "category_id": 2,
+      "category_id": 4,
       "segmentation": {
         "size": [
           557,
@@ -931,11 +931,11 @@
       "attributes": {
         "source": "ai_proposal",
         "review_status": "needs_review",
-        "detector_class": "plastic_bottle",
+        "detector_group": "plastic_bottle",
         "detector_phrase": "plastic bottle plastic bottle",
         "detector_score": 0.254067,
         "sam_quality": 0.923932,
-        "candidate_classes": "plastic_bottle",
+        "candidate_groups": "plastic_bottle",
         "flags": ""
       },
       "id": 30,

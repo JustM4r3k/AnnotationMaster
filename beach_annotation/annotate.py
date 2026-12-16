@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Draft beach-litter instance annotations: Grounding DINO -> SAM 2.1 -> COCO.
+"""Draft beach-litter instance annotations: Grounding DINO -> SAM 2.1 -> SigLIP -> COCO.
 
-Optional Qwen2.5-VL suggestions and existing COCO masks are supported.
+Grounding DINO only FINDS objects (its prompt groups are not output classes),
+SAM 2.1 outlines them and SigLIP 2 chooses the output class by comparing the
+object crop with text descriptions of all four classes at once.
+Optional Qwen2.5-VL second opinions and existing COCO masks are supported.
 Run `python annotate.py --help` and read README.md before the first run.
 The output is for human review in CVAT, not automatically approved training data.
 """
@@ -24,10 +27,9 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
-CLASS_NAMES = (
-    "can", "plastic_bottle", "glass", "metal_other",
-    "paper_cardboard", "plastic_other", "other_trash",
-)
+# Output classes (same order as castus_vision's taxonomy). The detector's
+# prompt groups in config["prompts"] are a separate concept: they only find objects.
+CLASS_NAMES = ("Carton", "Glass", "Metal", "Plastic")
 CATEGORIES = [
     {"id": i + 1, "name": name, "supercategory": "litter"}
     for i, name in enumerate(CLASS_NAMES)
@@ -144,27 +146,40 @@ def crop_window(box, width, height, margin, minimum):
 
 
 def merge_candidates(candidates, threshold):
-    """Remove near-identical boxes; keep competing class suggestions as metadata."""
+    """Remove near-identical boxes; keep the other prompt groups that found them as metadata."""
     kept = []
     for item in sorted(candidates, key=lambda x: x["score"], reverse=True):
         duplicate = next((old for old in kept if box_iou(old["box"], item["box"]) >= threshold), None)
         if duplicate is None:
             item = copy.deepcopy(item)
-            item["candidate_classes"] = [item["category_id"]]
+            item["candidate_groups"] = [item["group"]]
             kept.append(item)
         else:
-            duplicate["candidate_classes"] = sorted(set(
-                duplicate["candidate_classes"] + [item["category_id"]]))
+            duplicate["candidate_groups"] = sorted(set(duplicate["candidate_groups"] + [item["group"]]))
     return kept
 
 
 def validate_config(config):
     prompts = config["prompts"]
-    if set(prompts) != set(CLASS_NAMES):
-        raise ValueError("config.json must define prompts for exactly the seven classes.")
+    if not isinstance(prompts, dict) or not prompts:
+        raise ValueError("config.json must define detector prompt groups under 'prompts'.")
     for name, phrases in prompts.items():
         if not phrases or not all(isinstance(p, str) and p.strip() for p in phrases):
             raise ValueError(f"Empty or invalid prompts for {name}")
+    if "siglip" not in config["models"]:
+        raise ValueError("config.json must name the SigLIP model under models.siglip.")
+    siglip = config.get("classification", {}).get("siglip")
+    if not siglip:
+        raise ValueError("config.json must define classification.siglip.")
+    if set(siglip["prompts"]) != set(CLASS_NAMES):
+        raise ValueError(f"classification.siglip.prompts must describe exactly: {', '.join(CLASS_NAMES)}")
+    for name, phrases in siglip["prompts"].items():
+        if not phrases or not all(isinstance(p, str) and p.strip() for p in phrases):
+            raise ValueError(f"Empty or invalid SigLIP prompts for {name}")
+    if siglip["template"].count("{}") != 1:
+        raise ValueError("classification.siglip.template must contain exactly one {}.")
+    if not 0 < siglip["min_confidence"] <= 1 or siglip["context_margin"] < 0:
+        raise ValueError("Invalid classification.siglip.min_confidence or context_margin.")
     det = config["detection"]
     if det["tile_size"] < 0 or not 0 <= det["tile_overlap"] < 1:
         raise ValueError("Use tile_size >= 0 and 0 <= tile_overlap < 1.")
@@ -360,6 +375,14 @@ class Models:
         self.sam_processor = Sam2Processor.from_pretrained(location("segmenter"), local_files_only=True)
         self.sam_model = Sam2Model.from_pretrained(
             location("segmenter"), local_files_only=True, use_safetensors=True).to(device).eval()
+        print("Loading SigLIP 2 classifier...", flush=True)
+        from transformers import AutoModel
+        self.siglip_dtype = torch.float16 if device.startswith("cuda") else torch.float32
+        self.siglip_processor = AutoProcessor.from_pretrained(location("siglip"), local_files_only=True)
+        self.siglip_model = AutoModel.from_pretrained(
+            location("siglip"), local_files_only=True, use_safetensors=True,
+            torch_dtype=self.siglip_dtype).to(device).eval()
+        self.siglip_text = self._siglip_text_features(config["classification"]["siglip"])
         self.qwen = None
         if use_qwen:
             from transformers import Qwen2_5_VLForConditionalGeneration
@@ -374,17 +397,48 @@ class Models:
                 location("classifier"), local_files_only=True, use_safetensors=True,
                 torch_dtype=dtype, attn_implementation="sdpa").to(device).eval()
 
-    def detect(self, image, classes):
+    def _siglip_text_features(self, cfg):
+        """One embedding per output class: the normalized mean of its prompts' embeddings."""
+        functional = self.torch.nn.functional
+        features = []
+        with self.torch.inference_mode():
+            for name in CLASS_NAMES:
+                texts = [cfg["template"].format(p) for p in cfg["prompts"][name]]
+                tokens = self.siglip_processor(text=texts, padding="max_length", max_length=64,
+                                               return_tensors="pt").to(self.device)
+                per_prompt = functional.normalize(self.siglip_model.get_text_features(**tokens).float(), dim=-1)
+                features.append(functional.normalize(per_prompt.mean(0), dim=-1))
+        return self.torch.stack(features)
+
+    def classify_material(self, image, box):
+        """Choose the output class for one object: all classes compete in one softmax.
+
+        The crop keeps some surroundings (context_margin), which scored better
+        on the answer key than a mask-only crop.
+        """
+        cfg = self.config["classification"]["siglip"]
+        crop = image.crop(crop_window(box, image.width, image.height, cfg["context_margin"], 1))
+        inputs = self.siglip_processor(images=crop, return_tensors="pt").to(self.device)
+        with self.torch.inference_mode():
+            features = self.siglip_model.get_image_features(
+                pixel_values=inputs["pixel_values"].to(self.siglip_dtype)).float()
+            features = self.torch.nn.functional.normalize(features, dim=-1)
+            logits = self.siglip_model.logit_scale.exp().float() * features @ self.siglip_text.T
+            probabilities = logits.softmax(dim=-1)[0].cpu().tolist()
+        best = max(range(len(CLASS_NAMES)), key=lambda i: probabilities[i])
+        return {"class_name": CLASS_NAMES[best], "confidence": probabilities[best],
+                "probabilities": dict(zip(CLASS_NAMES, probabilities))}
+
+    def detect(self, image, groups):
         settings = self.config["detection"]
         candidates = []
         windows = list(tile_windows(image.width, image.height, settings["tile_size"], settings["tile_overlap"]))
         for scan_index, window in enumerate(windows, 1):
             print(f"  Detector view {scan_index}/{len(windows)}: {window}", flush=True)
             crop = image.crop(window)
-            # Separate prompt groups make the target-class assignment explicit.
-            # The returned phrases can be incomplete, so we retain them as evidence,
-            # not as dictionary keys on which class conversion depends.
-            for name in classes:
+            # Prompt groups only help the detector FIND objects; the group that
+            # found an object is kept as evidence, not used as its class.
+            for name in groups:
                 prompt = ". ".join(p.strip().lower().rstrip(".") for p in self.config["prompts"][name]) + "."
                 inputs = self.det_processor(images=crop, text=prompt, return_tensors="pt").to(self.device)
                 with self.torch.inference_mode():
@@ -407,8 +461,7 @@ class Models:
                     candidates.append({"box": [local[0] + window[0], local[1] + window[1],
                                                 local[2] + window[0], local[3] + window[1]],
                                        "score": float(score), "phrase": phrase,
-                                       "category_id": CLASS_NAMES.index(name) + 1,
-                                       "tile_edge": touches_edge})
+                                       "group": name, "tile_edge": touches_edge})
         return merge_candidates(candidates, settings["box_merge_iou"])
 
     def segment(self, image, box):
@@ -438,21 +491,19 @@ class Models:
             "Classify ONE target. Image 1 is a tight, unmarked crop of the target. "
             "Image 2 shows context with a red rectangle around the SAME target; ignore the drawn red line. "
             "Do not classify a different object elsewhere in the scene. "
-            "Consider object type AND material. Use only this taxonomy: "
-            "can=metal drink/food/aerosol cans, including crushed cans; "
-            "plastic_bottle=recognisable plastic bottles; glass=glass bottles/jars/fragments; "
-            "metal_other=metal excluding cans; paper_cardboard=paper/cardboard/paper cups; "
-            "plastic_other=plastic excluding bottles, including bags/wrappers/foam; "
-            "other_trash=cigarette butts/filters, rubber, textiles, other manufactured litter outside those classes. "
-            "Sand, sky, seawater, shells, stones, seaweed and driftwood are not target litter. "
+            "Classify by MATERIAL. Use only this taxonomy: "
+            "Carton=paper and cardboard, including paper cups and drink cartons; "
+            "Glass=glass bottles, jars and fragments; "
+            "Metal=metal cans (also crushed), bottle caps, lids and foil; "
+            "Plastic=plastic bottles, bags, wrappers, crisp packets, containers and foam. "
+            "Sand, sky, seawater, shells, stones, seaweed, driftwood, tarps and people are not target litter. "
             "For natural objects or background use the label not_trash. "
-            "If material or object identity cannot be determined, use the label uncertain. "
-            "Do not use other_trash as a synonym for uncertain. "
+            "If the material cannot be determined, or the litter is none of these materials, use the label uncertain. "
             "Return ONE JSON object with two keys: label and reason. "
             "label must be exactly one of: " + ", ".join(CLASS_NAMES) + ", uncertain, not_trash. "
             "Do not return coordinates, scores, multiple labels, or a list. "
             'Format examples only (choose based on the actual images): '
-            '{"label":"plastic_bottle","reason":"Recognisable plastic bottle."} '
+            '{"label":"Plastic","reason":"Recognisable plastic bottle."} '
             '{"label":"uncertain","reason":"Material is not visible."} '
             '{"label":"not_trash","reason":"Natural driftwood."}'
         )
@@ -511,19 +562,23 @@ def assign_review_group(ann, width, height, config):
 
 def draft_annotation(image, candidate, models, config):
     mask, quality = models.segment(image, candidate["box"])
+    # SigLIP decides the class. The detector's prompt group is kept only as evidence.
+    material = models.classify_material(image, candidate["box"])
+    category = CLASS_NAMES.index(material["class_name"]) + 1
     attrs = {"source": "ai_proposal", "review_status": "needs_review",
-             "detector_class": CLASS_NAMES[candidate["category_id"] - 1],
+             "class_source": "siglip", "class_confidence": round(material["confidence"], 4),
+             "class_probabilities": ";".join(f"{name}:{p:.3f}" for name, p in material["probabilities"].items()),
+             "detector_group": candidate["group"],
              "detector_phrase": candidate["phrase"], "detector_score": round(candidate["score"], 6),
              "sam_quality": round(quality, 6),
-             "candidate_classes": ",".join(CLASS_NAMES[i - 1] for i in candidate["candidate_classes"])}
+             "candidate_groups": ",".join(candidate["candidate_groups"])}
     flags = []
-    if len(candidate["candidate_classes"]) > 1:
-        flags.append("class_disagreement")
+    if material["confidence"] < config["classification"]["siglip"]["min_confidence"]:
+        flags.append("low_class_confidence")
     if candidate.get("tile_edge"):
         flags.append("tile_edge_check_whole_object")
-    category = candidate["category_id"]
-    # Qwen is a second opinion. Uncertain/not_trash responses are retained for a
-    # reviewer, with the detector's provisional class, rather than erased.
+    # Qwen is an optional second opinion: it can flag an object for review but
+    # never overrides SigLIP's class (its answers flip under tiny box changes).
     try:
         suggestion = models.classify(image, candidate["box"])
     except QwenClassificationError as exc:
@@ -535,9 +590,9 @@ def draft_annotation(image, candidate, models, config):
             if key in suggestion:
                 attrs["qwen_" + key] = suggestion[key]
         if suggestion["status"] == "suggestion":
-            category = CLASS_NAMES.index(suggestion["class_name"]) + 1
-            if category != candidate["category_id"]:
-                flags.append("qwen_detector_disagreement")
+            attrs["qwen_class"] = suggestion["class_name"]
+            if suggestion["class_name"] != material["class_name"]:
+                flags.append("qwen_siglip_disagreement")
         else:
             flags.append("qwen_" + suggestion["status"])
     area = int(mask.sum())
@@ -582,14 +637,11 @@ def merge_masks(proposals, threshold, height, width, config=None):
             evidence = json.loads(old.get("merged_evidence", "[]"))
             evidence.append({"category_id": ann["category_id"], "attributes": copy.deepcopy(new)})
             old["merged_evidence"] = json.dumps(evidence, ensure_ascii=False)
-            old["candidate_classes"] = ",".join(sorted(set(
-                old["candidate_classes"].split(",") + new["candidate_classes"].split(",") +
-                [CLASS_NAMES[ann["category_id"] - 1], CLASS_NAMES[duplicate["category_id"] - 1]])))
+            old["candidate_groups"] = ",".join(sorted(set(filter(None, (
+                old.get("candidate_groups", "") + "," + new.get("candidate_groups", "")).split(",")))))
             flags = set(filter(None, (old["flags"] + ";" + new["flags"]).split(";")))
-            if len(old["candidate_classes"].split(",")) > 1:
-                flags.add("class_disagreement")
-            if (old.get("qwen_status") != new.get("qwen_status") or
-                    (old.get("qwen_status") == "suggestion" and ann["category_id"] != duplicate["category_id"])):
+            # Two masks of the same object that were classified differently need a human.
+            if ann["category_id"] != duplicate["category_id"] or old.get("qwen_status") != new.get("qwen_status"):
                 flags.add("merged_classification_disagreement")
             old["flags"] = ";".join(sorted(flags))
             old["merged_proposals"] = int(old.get("merged_proposals", 0)) + 1
@@ -634,7 +686,8 @@ def validate_coco(data):
     """Catch corrupted geometry or IDs before delivering an import to CVAT."""
     api = mask_api()
     if {c["id"]: c["name"] for c in data["categories"]} != {c["id"]: c["name"] for c in CATEGORIES}:
-        raise ValueError("Expected the seven canonical COCO categories with IDs 1–7.")
+        raise ValueError(f"Expected the canonical COCO categories {', '.join(CLASS_NAMES)} "
+                         f"with IDs 1–{len(CLASS_NAMES)}.")
     images, names = {}, set()
     for im in data["images"]:
         if im["id"] in images or im["file_name"] in names:
@@ -646,7 +699,7 @@ def validate_coco(data):
         names.add(im["file_name"])
     seen, missing_masks = set(), 0
     for ann in data["annotations"]:
-        if ann["id"] in seen or ann["image_id"] not in images or ann["category_id"] not in range(1, 8):
+        if ann["id"] in seen or ann["image_id"] not in images or ann["category_id"] not in range(1, len(CLASS_NAMES) + 1):
             raise ValueError("Duplicate annotation ID or broken image/category reference.")
         seen.add(ann["id"])
         im = images[ann["image_id"]]
@@ -692,7 +745,7 @@ def export_records(records, output, source=None, pending=None):
                     image_entry[key] = original_image[key]
         data["images"].append(image_entry)
         if not record["annotations"]:
-            rows.append([record["file_name"], "", "", "", "needs_review", "uncertain",
+            rows.append([record["file_name"], "", "", "", "", "needs_review", "uncertain",
                          "no_annotations_not_a_verified_negative", "", "", "", ""])
         for object_id, original in enumerate(record["annotations"], 1):
             ann = copy.deepcopy(original)
@@ -706,7 +759,7 @@ def export_records(records, output, source=None, pending=None):
                 qwen_counts[status] = qwen_counts.get(status, 0) + 1
             data["annotations"].append(ann)
             rows.append([record["file_name"], ann["id"], object_id, CLASS_NAMES[ann["category_id"] - 1],
-                         "needs_review", group, attrs.get("flags", ""), attrs.get("qwen_status", ""),
+                         attrs.get("class_confidence", ""), "needs_review", group, attrs.get("flags", ""), attrs.get("qwen_status", ""),
                          attrs.get("qwen_reason", ""), attrs.get("detector_score", ""), attrs.get("sam_quality", "")])
     if source and source.info:
         data["info"]["original_dataset_info"] = source.info
@@ -718,14 +771,15 @@ def export_records(records, output, source=None, pending=None):
     write_json(output / "review_groups.json", {"description": "Annotation IDs in the master annotations_draft.json. "
                "These are review queues, not approved labels or negative images.", "groups": groups})
     write_json(output / "summary.json", summary)
-    header = ["file_name", "annotation_id", "image_object_id", "provisional_class", "review_status", "review_group",
+    header = ["file_name", "annotation_id", "image_object_id", "provisional_class", "class_confidence",
+              "review_status", "review_group",
               "flags", "qwen_status", "qwen_reason", "detector_score", "sam_quality"]
     for group in (None, *REVIEW_GROUPS):
         path = output / (f"review_{group}.csv" if group else "review.csv")
         with path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(header)
-            writer.writerows(row for row in rows if group is None or row[5] == group)
+            writer.writerows(row for row in rows if group is None or row[6] == group)
     return summary
 
 
@@ -778,7 +832,12 @@ def save_preview(image, annotations, path):
             draw.rectangle((tx, ty, tx + 8 + 9 * len(label), ty + 18), fill=(20, 27, 40))
             draw.text((tx + 3, ty), label, font=small, fill=color)
             attrs = ann.get("attributes", {})
-            status = attrs.get("qwen_status", "detector only") if attrs.get("source") != "existing_coco" else "source mask"
+            if attrs.get("source") == "existing_coco":
+                status = "source mask"
+            else:
+                status = f"{float(attrs.get('class_confidence', 0)):.0%}"
+                if attrs.get("qwen_status"):
+                    status += ", qwen " + str(attrs.get("qwen_class") or attrs["qwen_status"])
             draw.text((left, 76 + height + row * 23),
                       f"{number}: {CLASS_NAMES[ann['category_id'] - 1]}  [{status}]", font=small, fill=color)
         if not selected_items:
@@ -826,9 +885,10 @@ def run(args):
             raise ValueError(f"Image paths do not match existing COCO (first: {missing[0]}). See README filename guidance.")
     if args.category_map and not args.existing_coco:
         raise ValueError("--category-map requires --existing-coco.")
-    classes = args.classes.split(",") if args.classes else list(CLASS_NAMES)
-    if not classes or any(name not in CLASS_NAMES for name in classes) or len(set(classes)) != len(classes):
-        raise ValueError("--classes must be comma-separated canonical class names, without spaces or duplicates.")
+    groups = args.classes.split(",") if args.classes else list(config["prompts"])
+    if not groups or any(name not in config["prompts"] for name in groups) or len(set(groups)) != len(groups):
+        raise ValueError("--classes must be comma-separated detector prompt groups from the config, "
+                         "without spaces or duplicates.")
     if args.dry_run:
         for path, name in zip(files, names):
             im = load_image(path)
@@ -847,7 +907,7 @@ def run(args):
     if not versions_path.is_file():
         raise ValueError("Run download_models.py first to download models and record their revisions.")
     versions = read_json(versions_path)
-    required = ["detector", "segmenter"] + (["classifier"] if args.qwen else [])
+    required = ["detector", "segmenter", "siglip"] + (["classifier"] if args.qwen else [])
     for key in required:
         if (key not in versions or versions[key]["repo_id"] != config["models"][key]["repo_id"]
                 or versions[key]["folder"] != config["models"][key]["folder"]):
@@ -855,7 +915,7 @@ def run(args):
     signature = {"config": config, "images_directory": str(image_root), "files": names,
                  "existing_coco_sha256": file_hash(args.existing_coco) if args.existing_coco else None,
                  "category_map_sha256": file_hash(args.category_map) if args.category_map else None,
-                 "qwen": args.qwen, "classes": classes, "device": args.device,
+                 "qwen": args.qwen, "classes": groups, "device": args.device,
                  "model_versions": {k: versions[k] for k in required}, "script_sha256": file_hash(__file__)}
     run_file = output / "run.json"
     if run_file.exists():
@@ -897,11 +957,11 @@ def run(args):
             existing = source.for_image(name, image.width, image.height)
             if models is None:
                 models = Models(config, model_root, args.device, args.qwen)
-            candidates = models.detect(image, classes)
+            candidates = models.detect(image, groups)
             print(f"  {len(candidates)} candidate objects; creating masks...", flush=True)
             proposals = []
             for object_index, item in enumerate(candidates, 1):
-                print(f"  Object {object_index}/{len(candidates)}: mask" +
+                print(f"  Object {object_index}/{len(candidates)}: mask + SigLIP class" +
                       (" + Qwen classification" if args.qwen else ""), flush=True)
                 proposals.append(draft_annotation(image, item, models, config))
             proposals = merge_masks(proposals, config["detection"]["mask_merge_iou"], image.height, image.width, config)
@@ -953,16 +1013,16 @@ def main():
     p.add_argument("--config", type=Path, default=ROOT / "config.json")
     p.add_argument("--models-dir", type=Path, default=ROOT / "models")
     p.add_argument("--device", default="cuda", help="cuda, cuda:0, etc.; cpu is possible but very slow.")
-    p.add_argument("--qwen", action="store_true", help="Enable optional local Qwen classification suggestions.")
+    p.add_argument("--qwen", action="store_true", help="Also ask Qwen for a second opinion (flags, never overrides).")
     p.add_argument("--existing-coco", type=Path, help="Preserve and supplement these COCO annotations.")
-    p.add_argument("--category-map", type=Path, help="JSON mapping from source category names to our seven names.")
-    p.add_argument("--classes", help="Only prompt these comma-separated canonical class names.")
+    p.add_argument("--category-map", type=Path, help="JSON mapping from source category names to our class names.")
+    p.add_argument("--classes", help="Only use these comma-separated detector prompt groups from the config.")
     p.add_argument("--limit", type=int, default=0, help="Process the first N sorted images; 0 means all.")
     p.add_argument("--previews", type=int, default=20, help="Save previews for the first N images; 0 disables.")
     p.add_argument("--pack-images", action="store_true", help="Also ZIP the processed original photos for CVAT upload.")
     p.add_argument("--resume", action="store_true", help="Reuse per-image checkpoints with the same inputs/settings.")
     p.add_argument("--dry-run", action="store_true", help="Check image/source paths and geometry without model inference.")
-    p = sub.add_parser("validate", help="Validate the canonical seven-class COCO export.")
+    p = sub.add_parser("validate", help="Validate the canonical four-class COCO export.")
     p.add_argument("--coco", type=Path, required=True)
     args = parser.parse_args()
     if args.command == "run":

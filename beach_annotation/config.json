@@ -2,6 +2,7 @@
   "models": {
     "detector": {"repo_id": "IDEA-Research/grounding-dino-base", "folder": "grounding-dino-base"},
     "segmenter": {"repo_id": "facebook/sam2.1-hiera-large", "folder": "sam2.1-hiera-large"},
+    "siglip": {"repo_id": "google/siglip2-so400m-patch14-384", "folder": "siglip2-so400m-patch14-384"},
     "classifier": {"repo_id": "Qwen/Qwen2.5-VL-7B-Instruct", "folder": "Qwen2.5-VL-7B-Instruct"}
   },
   "detection": {
@@ -26,7 +27,18 @@
   },
   "classification": {
     "max_attempts": 2,
-    "max_new_tokens": 256
+    "max_new_tokens": 256,
+    "siglip": {
+      "template": "a photo of {} lying on sand.",
+      "context_margin": 0.15,
+      "min_confidence": 0.7,
+      "prompts": {
+        "Carton": ["a piece of paper", "a cardboard box", "a paper cup", "a crumpled paper tissue", "a drink carton", "a paper packet"],
+        "Glass": ["a glass bottle", "a green glass bottle", "a brown glass beer bottle", "a glass jar", "a piece of broken glass"],
+        "Metal": ["a metal drink can", "a crushed aluminium can", "a metal bottle cap", "a piece of aluminium foil", "a tin can"],
+        "Plastic": ["a plastic bottle", "a plastic bag", "a crumpled plastic wrapper", "a crisp packet", "a transparent plastic food container", "a plastic bottle cap"]
+      }
+    }
   },
   "prompts": {
     "can": ["drink can", "crushed aluminium can", "food can", "aerosol can"],

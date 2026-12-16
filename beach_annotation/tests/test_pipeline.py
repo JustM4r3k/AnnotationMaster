@@ -46,14 +46,14 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(0 <= x0 <= box[0] < box[2] <= x1 <= 100)
             self.assertTrue(0 <= y0 <= box[1] < box[3] <= y1 <= 70)
 
-    def test_duplicate_boxes_keep_conflicting_class_evidence(self):
-        def candidate(box, cls, score):
-            return {"box": box, "category_id": cls, "score": score, "phrase": "bottle"}
-        out = a.merge_candidates([candidate([1, 1, 11, 11], 2, .9),
-                                  candidate([1, 1, 11, 11], 3, .8),
-                                  candidate([20, 1, 30, 11], 2, .7)], .85)
+    def test_duplicate_boxes_keep_other_prompt_groups_as_evidence(self):
+        def candidate(box, group, score):
+            return {"box": box, "group": group, "score": score, "phrase": "bottle"}
+        out = a.merge_candidates([candidate([1, 1, 11, 11], "plastic_bottle", .9),
+                                  candidate([1, 1, 11, 11], "glass", .8),
+                                  candidate([20, 1, 30, 11], "plastic_bottle", .7)], .85)
         self.assertEqual(len(out), 2)
-        self.assertEqual(out[0]["candidate_classes"], [2, 3])
+        self.assertEqual(out[0]["candidate_groups"], ["glass", "plastic_bottle"])
 
     def test_qwen_unsupported_labels_do_not_become_other_trash(self):
         for text in ['{"status":"suggestion","class_name":"unknown"}', 'not JSON', '{}']:
@@ -79,10 +79,10 @@ class PipelineTests(unittest.TestCase):
                                          "segmentation": polygon, "bbox": [1, 2, 11, 16],
                                          "area": 176, "iscrowd": 0}]}
             a.write_json(path / "source.json", original)
-            a.write_json(path / "map.json", {"pet_bottle": "plastic_bottle"})
+            a.write_json(path / "map.json", {"pet_bottle": "Plastic"})
             source = a.ExistingAnnotations(path / "source.json", path / "map.json")
             ann = source.for_image("a.jpg", 30, 40)[0]
-            self.assertEqual(ann["category_id"], 2)
+            self.assertEqual(ann["category_id"], a.CLASS_NAMES.index("Plastic") + 1)
             self.assertEqual(ann["segmentation"], polygon)
             self.assertEqual(ann["attributes"]["original_annotation_id"], "910")
             self.assertEqual(a.read_json(path / "source.json"), original)
@@ -104,13 +104,16 @@ class PipelineTests(unittest.TestCase):
         class FailedMask:
             def segment(self, image, box):
                 return np.zeros((image.height, image.width), bool), 0.2
+            def classify_material(self, image, box):
+                return {"class_name": "Plastic", "confidence": .9,
+                        "probabilities": {"Carton": .05, "Glass": .03, "Metal": .02, "Plastic": .9}}
             def classify(self, image, box):
                 return {"status": "not_trash", "reason": "Possibly a shell", "class_name": None}
         config = a.read_json(a.ROOT / "config.json")
         candidate = {"box": [2, 2, 10, 10], "score": .8, "phrase": "plastic fragment",
-                     "category_id": 6, "candidate_classes": [6]}
+                     "group": "plastic_other", "candidate_groups": ["plastic_other"]}
         ann = a.draft_annotation(Image.new("RGB", (20, 20)), candidate, FailedMask(), config)
-        self.assertEqual(ann["category_id"], 6)
+        self.assertEqual(ann["category_id"], a.CLASS_NAMES.index("Plastic") + 1)
         self.assertEqual(ann["segmentation"], [])
         self.assertIn("qwen_not_trash", ann["attributes"]["flags"])
         self.assertIn("missing_mask", ann["attributes"]["flags"])
@@ -142,11 +145,14 @@ class PipelineTests(unittest.TestCase):
                 if image.getpixel((0, 0))[0] == 0:
                     return []
                 return [{"box": [3, 4, 13, 15], "score": .9, "phrase": "cigarette butt",
-                         "category_id": 7, "candidate_classes": [7]}]
+                         "group": "other_trash", "candidate_groups": ["other_trash"]}]
             def segment(self, image, box):
                 mask = np.zeros((image.height, image.width), bool)
                 mask[4:15, 3:13] = True
                 return mask, .95
+            def classify_material(self, image, box):
+                return {"class_name": "Carton", "confidence": .8,
+                        "probabilities": {"Carton": .8, "Glass": .1, "Metal": .05, "Plastic": .05}}
             def classify(self, image, box):
                 return None
         with tempfile.TemporaryDirectory() as temp:
@@ -174,6 +180,46 @@ class PipelineTests(unittest.TestCase):
             with zipfile.ZipFile(root / "results" / "images_for_cvat.zip") as archive:
                 self.assertEqual(set(archive.namelist()), {"b.png", "nested/a.png"})
             self.assertTrue((root / "results" / "previews" / "nested" / "a.png.png").is_file())
+
+    def test_siglip_decides_class_and_qwen_only_flags(self):
+        class Models:
+            def __init__(self, confidence, qwen):
+                self.confidence, self.qwen = confidence, qwen
+            def segment(self, image, box):
+                mask = np.zeros((image.height, image.width), bool)
+                mask[2:10, 2:10] = True
+                return mask, .95
+            def classify_material(self, image, box):
+                rest = (1 - self.confidence) / 3
+                return {"class_name": "Metal", "confidence": self.confidence,
+                        "probabilities": {"Carton": rest, "Glass": rest, "Metal": self.confidence, "Plastic": rest}}
+            def classify(self, image, box):
+                return self.qwen
+        config = a.read_json(a.ROOT / "config.json")
+        threshold = config["classification"]["siglip"]["min_confidence"]
+        # The detector's prompt group said glass; SigLIP's class must win.
+        candidate = {"box": [2, 2, 10, 10], "score": .8, "phrase": "glass bottle",
+                     "group": "glass", "candidate_groups": ["glass"]}
+        image = Image.new("RGB", (20, 20))
+        sure = a.draft_annotation(image, candidate, Models(.95, None), config)
+        self.assertEqual(a.CLASS_NAMES[sure["category_id"] - 1], "Metal")
+        self.assertEqual(sure["attributes"]["detector_group"], "glass")
+        self.assertEqual(sure["attributes"]["review_group"], "candidates")
+        unsure = a.draft_annotation(image, candidate, Models(threshold / 2, None), config)
+        self.assertIn("low_class_confidence", unsure["attributes"]["flags"])
+        self.assertEqual(unsure["attributes"]["review_group"], "uncertain")
+        qwen = {"status": "suggestion", "class_name": "Glass", "reason": "test"}
+        disagreed = a.draft_annotation(image, candidate, Models(.95, qwen), config)
+        self.assertEqual(a.CLASS_NAMES[disagreed["category_id"] - 1], "Metal")
+        self.assertIn("qwen_siglip_disagreement", disagreed["attributes"]["flags"])
+
+    def test_config_requires_siglip_prompts_for_exactly_the_output_classes(self):
+        for name in ("config.json", "config_notile_t035.json"):
+            a.validate_config(a.read_json(a.ROOT / name))
+        config = a.read_json(a.ROOT / "config.json")
+        del config["classification"]["siglip"]["prompts"]["Glass"]
+        with self.assertRaisesRegex(ValueError, "exactly"):
+            a.validate_config(config)
 
 
 if __name__ == "__main__":
