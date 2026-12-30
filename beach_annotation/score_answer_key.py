@@ -9,6 +9,10 @@ mapped to the four targets) or from a CSV with columns annotation_id,predicted_c
 
   python score_answer_key.py --labels answer_key/labels.csv --draft output/answer_key_notile/annotations_draft.json
   python score_answer_key.py --labels answer_key/labels.csv --predictions output/siglip_predictions.csv
+
+If the run dropped objects (so its annotation ids shifted), add --reference with
+the run the labels were made on: objects are then matched by file name and box,
+and objects missing from the new run are reported as "(dropped)".
 """
 import argparse
 import csv
@@ -20,12 +24,23 @@ OLD_TO_TARGET = {"can": "Metal", "metal_other": "Metal", "glass": "Glass", "pape
                  "plastic_bottle": "Plastic", "plastic_other": "Plastic", "other_trash": "(none)"}
 
 
+def box_key(data):
+    files = {im["id"]: im["file_name"] for im in data["images"]}
+    return lambda a: (files[a["image_id"]], tuple(round(v, 1) for v in a["bbox"]))
+
+
 def load_predictions(args):
     if args.draft:
         data = json.load(open(args.draft))
         names = {c["id"]: c["name"] for c in data["categories"]}
-        return {str(a["id"]): OLD_TO_TARGET.get(names[a["category_id"]], names[a["category_id"]])
-                for a in data["annotations"]}
+        predicted = {a["id"]: OLD_TO_TARGET.get(names[a["category_id"]], names[a["category_id"]])
+                     for a in data["annotations"]}
+        if not args.reference:
+            return {str(k): v for k, v in predicted.items()}
+        reference = json.load(open(args.reference))
+        new_key, ref_key = box_key(data), box_key(reference)
+        by_box = {new_key(a): predicted[a["id"]] for a in data["annotations"]}
+        return {str(a["id"]): by_box.get(ref_key(a), "(dropped)") for a in reference["annotations"]}
     with open(args.predictions, newline="") as handle:
         return {row["annotation_id"]: row["predicted_class"] for row in csv.DictReader(handle)}
 
@@ -36,6 +51,7 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--draft")
     source.add_argument("--predictions")
+    parser.add_argument("--reference", help="annotations_draft.json of the run the labels were made on")
     args = parser.parse_args()
 
     predictions = load_predictions(args)
@@ -55,6 +71,10 @@ def main():
 
     correct = sum(n for (t, p), n in confusion.items() if t == p)
     print(f"Accuracy: {correct}/{len(rows)} = {correct / len(rows):.0%}\n")
+    if args.reference:
+        all_rows = list(csv.DictReader(open(args.labels, newline="")))
+        dropped = Counter(r["true_class"] for r in all_rows if predictions[r["annotation_id"]] == "(dropped)")
+        print(f"Dropped objects by true label: {dict(dropped) or 'none'}\n")
 
     columns = TARGETS + sorted({p for _, p in confusion} - set(TARGETS))
     print("Confusion (rows = true class, columns = predicted)")

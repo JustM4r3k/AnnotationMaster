@@ -33,6 +33,12 @@ PROMPTS = {
                 "a transparent plastic food container", "a plastic bottle cap"],
 }
 TEMPLATE = "a photo of {} lying on sand."
+# Things in the lab that are not litter. Used only with --reject: they compete
+# with the four classes, and p_not_litter is reported, but never chosen as a class.
+NOT_LITTER = ["a shoe", "a person's foot in a sneaker", "a person's leg in jeans", "a blue plastic tarp",
+              "a folded blue tarp at the edge of a sandbox", "bare sand", "a footprint in sand",
+              "a shadow on sand", "a black cable"]
+NOT_LITTER_TEMPLATE = "a photo of {}."
 
 
 def gray_world(image):
@@ -66,6 +72,7 @@ def main():
     parser.add_argument("--margin", type=float, default=0.15, help="extra space around the box, per side")
     parser.add_argument("--white-balance", action="store_true")
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--reject", action="store_true", help="also score the not-litter descriptions")
     args = parser.parse_args()
 
     processor = AutoProcessor.from_pretrained(MODEL)
@@ -76,6 +83,11 @@ def main():
         text_features = []
         for name in classes:
             texts = [TEMPLATE.format(p) for p in PROMPTS[name]]
+            tokens = processor(text=texts, padding="max_length", max_length=64, return_tensors="pt").to(args.device)
+            features = torch.nn.functional.normalize(model.get_text_features(**tokens), dim=-1)
+            text_features.append(torch.nn.functional.normalize(features.mean(0), dim=-1))
+        if args.reject:
+            texts = [NOT_LITTER_TEMPLATE.format(p) for p in NOT_LITTER]
             tokens = processor(text=texts, padding="max_length", max_length=64, return_tensors="pt").to(args.device)
             features = torch.nn.functional.normalize(model.get_text_features(**tokens), dim=-1)
             text_features.append(torch.nn.functional.normalize(features.mean(0), dim=-1))
@@ -98,10 +110,14 @@ def main():
             # Softmax over the four classes' cosine similarities (scaled like SigLIP's logits).
             logits = model.logit_scale.exp() * image_features.float() @ text_features.float().T
             probs = logits.softmax(dim=-1)[0].cpu().numpy()
+        extra = {}
+        if args.reject:
+            extra["p_not_litter"] = round(float(probs[-1]), 4)
+            probs = probs[:-1] / probs[:-1].sum()  # class choice and confidence among the four only
         best = int(probs.argmax())
         rows.append({"annotation_id": ann["id"], "predicted_class": classes[best],
                      "confidence": round(float(probs[best]), 4),
-                     **{f"p_{c}": round(float(p), 4) for c, p in zip(classes, probs)}})
+                     **{f"p_{c}": round(float(p), 4) for c, p in zip(classes, probs)}, **extra})
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with open(args.output, "w", newline="") as handle:
