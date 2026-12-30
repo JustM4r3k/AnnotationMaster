@@ -44,6 +44,12 @@
       "template": "a photo of {} lying on sand.",
       "context_margin": 0.15,
       "min_confidence": 0.7,
+      "not_litter": {
+        "template": "a photo of {}.",
+        "threshold": 0.5,
+        "action": "drop",
+        "prompts": ["a shoe", "a person's foot in a sneaker", "a person's leg in jeans", "a blue plastic tarp", "a folded blue tarp at the edge of a sandbox", "bare sand", "a footprint in sand", "a shadow on sand", "a black cable"]
+      },
       "prompts": {
         "Carton": ["a piece of paper", "a cardboard box", "a paper cup", "a crumpled paper tissue", "a drink carton", "a paper packet"],
         "Glass": ["a glass bottle", "a green glass bottle", "a brown glass beer bottle", "a glass jar", "a piece of broken glass"],

@@ -221,6 +221,56 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exactly"):
             a.validate_config(config)
 
+    def test_likely_not_litter_is_flagged_or_dropped_but_never_silently(self):
+        class Models:
+            def __init__(self, *args):
+                pass
+            def detect(self, image, groups):
+                return [{"box": [2, 2, 12, 12], "score": .8, "phrase": "drink can",
+                         "group": "can", "candidate_groups": ["can"]},
+                        {"box": [15, 2, 25, 12], "score": .6, "phrase": "discarded shoe",
+                         "group": "other_trash", "candidate_groups": ["other_trash"]}]
+            def segment(self, image, box):
+                mask = np.zeros((image.height, image.width), bool)
+                mask[box[1]:box[3], box[0]:box[2]] = True
+                return mask, .95
+            def classify_material(self, image, box):
+                junk = box[0] > 10  # the second object is the "shoe"
+                return {"class_name": "Metal", "confidence": .9, "not_litter": .98 if junk else .01,
+                        "probabilities": {"Carton": .03, "Glass": .03, "Metal": .9, "Plastic": .04}}
+            def classify(self, image, box):
+                return None
+        base = a.read_json(a.ROOT / "config_notile_t035.json")
+        for action in ("flag", "drop"):
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                (root / "images").mkdir()
+                Image.new("RGB", (30, 20), (200, 180, 150)).save(root / "images" / "a.png")
+                config = copy.deepcopy(base)
+                config["classification"]["siglip"]["not_litter"]["action"] = action
+                a.write_json(root / "config.json", config)
+                a.write_json(root / "models" / "model_versions.json", {
+                    key: dict(spec, revision="test-only") for key, spec in config["models"].items()})
+                args = argparse.Namespace(images=root / "images", output=root / "out", config=root / "config.json",
+                                          models_dir=root / "models", device="cpu", qwen=False, existing_coco=None,
+                                          category_map=None, classes=None, limit=0, previews=0, resume=False,
+                                          dry_run=False, pack_images=False)
+                with patch.object(a, "Models", Models), contextlib.redirect_stdout(io.StringIO()):
+                    a.run(args)
+                anns = a.read_json(root / "out" / "annotations_draft.json")["annotations"]
+                dropped = (root / "out" / "dropped_not_litter.csv").read_text().splitlines()
+                if action == "flag":
+                    self.assertEqual(len(anns), 2)
+                    shoe = [x for x in anns if "likely_not_litter" in x["attributes"]["flags"]]
+                    self.assertEqual(len(shoe), 1)
+                    self.assertEqual(shoe[0]["attributes"]["review_group"], "background_review")
+                    self.assertEqual(len(dropped), 1)  # header only
+                else:
+                    self.assertEqual(len(anns), 1)
+                    self.assertNotIn("likely_not_litter", anns[0]["attributes"]["flags"])
+                    self.assertEqual(len(dropped), 2)
+                    self.assertIn("discarded shoe", dropped[1])
+
 
 if __name__ == "__main__":
     unittest.main()

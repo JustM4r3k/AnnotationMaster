@@ -180,6 +180,13 @@ def validate_config(config):
         raise ValueError("classification.siglip.template must contain exactly one {}.")
     if not 0 < siglip["min_confidence"] <= 1 or siglip["context_margin"] < 0:
         raise ValueError("Invalid classification.siglip.min_confidence or context_margin.")
+    not_litter = siglip.get("not_litter")
+    if not_litter is not None:
+        if (not not_litter.get("prompts") or not all(isinstance(p, str) and p.strip() for p in not_litter["prompts"])
+                or not_litter.get("template", "").count("{}") != 1):
+            raise ValueError("classification.siglip.not_litter needs non-empty prompts and a template with one {}.")
+        if not 0 < not_litter["threshold"] <= 1 or not_litter["action"] not in ("flag", "drop"):
+            raise ValueError("classification.siglip.not_litter needs 0 < threshold <= 1 and action 'flag' or 'drop'.")
     det = config["detection"]
     if det["tile_size"] < 0 or not 0 <= det["tile_overlap"] < 1:
         raise ValueError("Use tile_size >= 0 and 0 <= tile_overlap < 1.")
@@ -398,12 +405,15 @@ class Models:
                 torch_dtype=dtype, attn_implementation="sdpa").to(device).eval()
 
     def _siglip_text_features(self, cfg):
-        """One embedding per output class: the normalized mean of its prompts' embeddings."""
+        """One embedding per output class (the normalized mean of its prompts' embeddings),
+        plus one for "not litter" at the end when configured."""
         functional = self.torch.nn.functional
+        groups = [[cfg["template"].format(p) for p in cfg["prompts"][name]] for name in CLASS_NAMES]
+        if cfg.get("not_litter"):
+            groups.append([cfg["not_litter"]["template"].format(p) for p in cfg["not_litter"]["prompts"]])
         features = []
         with self.torch.inference_mode():
-            for name in CLASS_NAMES:
-                texts = [cfg["template"].format(p) for p in cfg["prompts"][name]]
+            for texts in groups:
                 tokens = self.siglip_processor(text=texts, padding="max_length", max_length=64,
                                                return_tensors="pt").to(self.device)
                 per_prompt = functional.normalize(self.siglip_model.get_text_features(**tokens).float(), dim=-1)
@@ -414,7 +424,9 @@ class Models:
         """Choose the output class for one object: all classes compete in one softmax.
 
         The crop keeps some surroundings (context_margin), which scored better
-        on the answer key than a mask-only crop.
+        on the answer key than a mask-only crop. With not_litter configured,
+        "not litter" also competes; its probability is reported separately and
+        the class and confidence are computed among the four classes only.
         """
         cfg = self.config["classification"]["siglip"]
         crop = image.crop(crop_window(box, image.width, image.height, cfg["context_margin"], 1))
@@ -425,9 +437,14 @@ class Models:
             features = self.torch.nn.functional.normalize(features, dim=-1)
             logits = self.siglip_model.logit_scale.exp().float() * features @ self.siglip_text.T
             probabilities = logits.softmax(dim=-1)[0].cpu().tolist()
+        not_litter = None
+        if len(probabilities) > len(CLASS_NAMES):
+            not_litter = probabilities.pop()
+            total = sum(probabilities)
+            probabilities = [p / total for p in probabilities]
         best = max(range(len(CLASS_NAMES)), key=lambda i: probabilities[i])
         return {"class_name": CLASS_NAMES[best], "confidence": probabilities[best],
-                "probabilities": dict(zip(CLASS_NAMES, probabilities))}
+                "probabilities": dict(zip(CLASS_NAMES, probabilities)), "not_litter": not_litter}
 
     def detect(self, image, groups):
         settings = self.config["detection"]
@@ -546,7 +563,9 @@ def assign_review_group(ann, width, height, config):
     if scene_region:
         flags.add("oversized_scene_region_check_background")
     status = attrs.get("qwen_status")
-    if "merged_classification_disagreement" in flags:
+    if "likely_not_litter" in flags:
+        group = "background_review"
+    elif "merged_classification_disagreement" in flags:
         group = "uncertain"
     elif status == "not_trash":
         group = "background_review"
@@ -575,6 +594,11 @@ def draft_annotation(image, candidate, models, config):
     flags = []
     if material["confidence"] < config["classification"]["siglip"]["min_confidence"]:
         flags.append("low_class_confidence")
+    not_litter_cfg = config["classification"]["siglip"].get("not_litter")
+    if material.get("not_litter") is not None:
+        attrs["not_litter_probability"] = round(material["not_litter"], 4)
+        if not_litter_cfg and material["not_litter"] >= not_litter_cfg["threshold"]:
+            flags.append("likely_not_litter")
     if candidate.get("tile_edge"):
         flags.append("tile_edge_check_whole_object")
     # Qwen is an optional second opinion: it can flag an object for review but
@@ -614,6 +638,27 @@ def draft_annotation(image, candidate, models, config):
            "iscrowd": 0, "attributes": attrs}
     assign_review_group(ann, image.width, image.height, config)
     return ann
+
+
+def split_not_litter(proposals, config):
+    """With not_litter action "drop", set aside proposals flagged likely_not_litter.
+
+    They are not exported to CVAT but are listed (box, scores, phrase) in
+    dropped_not_litter.csv, so a reviewer can check what was removed.
+    """
+    cfg = config["classification"]["siglip"].get("not_litter")
+    if not cfg or cfg["action"] != "drop":
+        return proposals, []
+    kept, dropped = [], []
+    for ann in proposals:
+        if "likely_not_litter" in ann["attributes"].get("flags", ""):
+            attrs = ann["attributes"]
+            dropped.append({"bbox": [round(v, 1) for v in ann["bbox"]], "class": CLASS_NAMES[ann["category_id"] - 1],
+                            "not_litter_probability": attrs.get("not_litter_probability"),
+                            "detector_phrase": attrs.get("detector_phrase"), "detector_score": attrs.get("detector_score")})
+        else:
+            kept.append(ann)
+    return kept, dropped
 
 
 def merge_masks(proposals, threshold, height, width, config=None):
@@ -767,6 +812,16 @@ def export_records(records, output, source=None, pending=None):
     summary.update({"status": "DRAFT", "pending_images": pending or [],
                     "all_images_require_review": True, "review_groups": {k: len(v) for k, v in groups.items()},
                     "qwen_status_counts": qwen_counts})
+    dropped_rows = [[record["file_name"], *item["bbox"], item["class"], item["not_litter_probability"],
+                     item["detector_phrase"], item["detector_score"]]
+                    for record in sorted(records, key=lambda r: r["file_name"])
+                    for item in record.get("dropped_not_litter", [])]
+    summary["dropped_not_litter"] = len(dropped_rows)
+    with (output / "dropped_not_litter.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["file_name", "x", "y", "width", "height", "siglip_class", "not_litter_probability",
+                         "detector_phrase", "detector_score"])
+        writer.writerows(dropped_rows)
     write_json(output / "annotations_draft.json", data)
     write_json(output / "review_groups.json", {"description": "Annotation IDs in the master annotations_draft.json. "
                "These are review queues, not approved labels or negative images.", "groups": groups})
@@ -964,6 +1019,9 @@ def run(args):
                 print(f"  Object {object_index}/{len(candidates)}: mask + SigLIP class" +
                       (" + Qwen classification" if args.qwen else ""), flush=True)
                 proposals.append(draft_annotation(image, item, models, config))
+            proposals, dropped = split_not_litter(proposals, config)
+            if dropped:
+                print(f"  Dropped {len(dropped)} likely non-litter object(s); see dropped_not_litter.csv", flush=True)
             proposals = merge_masks(proposals, config["detection"]["mask_merge_iou"], image.height, image.width, config)
             flag_existing_overlaps(existing, proposals, image.height, image.width)
             for ann in proposals:
@@ -973,7 +1031,7 @@ def run(args):
             print("  Review groups: " + ", ".join(f"{k}={v}" for k, v in group_counts.items()), flush=True)
             record = {"file_name": name, "width": image.width, "height": image.height,
                       "source_sha256": current_hash, "review_status": "needs_review",
-                      "annotations": existing + proposals}
+                      "annotations": existing + proposals, "dropped_not_litter": dropped}
             validate_coco({"categories": CATEGORIES,
                            "images": [{"id": 1, "file_name": name, "width": image.width, "height": image.height}],
                            "annotations": [dict(a, id=i + 1, image_id=1) for i, a in enumerate(record["annotations"])]})
