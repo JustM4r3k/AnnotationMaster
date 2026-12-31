@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Pick an evenly spread batch of ZED frames for CVAT review.
 
-Takes N frames per recording condition, evenly spaced over time, from the
-sharpest-per-window frames in ZED_left_v2. Frames near the answer-key frames
+Takes N frames per recording condition, evenly spaced over time: the frames
+of a condition are cut into N equal time slices and one frame is taken from
+each, either the sharpest one (default, using the Laplacian sharpness in the
+condition's frame_scores.csv) or the middle one (--pick middle, how batch 1
+was first chosen). Frames near the answer-key frames
 are skipped, so the answer key stays independent of any training data made
 from the batch. Frames are linked (symlinks), not copied.
 
@@ -22,6 +25,11 @@ def frame_number(name):
     return int(re.search(r"(\d+)", name).group(1))
 
 
+def sharpness_scores(folder):
+    with open(folder / "frame_scores.csv", newline="") as handle:
+        return {row["source_frame"]: float(row["sharpness"]) for row in csv.DictReader(handle)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", required=True, type=Path)
@@ -30,6 +38,8 @@ def main():
                         help="skip frames within this many frame numbers of an answer-key frame")
     parser.add_argument("--exclude-list", type=Path, action="append", default=[],
                         help="frames.csv of an earlier batch whose frames must not be picked again")
+    parser.add_argument("--pick", choices=("sharpest", "middle"), default="sharpest",
+                        help="which frame to take from each time slice")
     args = parser.parse_args()
     if args.output.exists():
         raise SystemExit(f"{args.output} already exists; choose a new folder")
@@ -49,17 +59,22 @@ def main():
         frames = [p for p in frames if all(abs(frame_number(p.name) - b) > args.exclude_radius for b in near)]
         if len(frames) < args.per_condition:
             raise SystemExit(f"{folder.name}: only {len(frames)} usable frames")
+        scores = sharpness_scores(folder)
         step = len(frames) / args.per_condition
         for i in range(args.per_condition):
-            source = frames[int(i * step + step / 2)]  # middle of each equal time slice
+            window = frames[int(i * step):int((i + 1) * step)]  # one equal time slice
+            if args.pick == "middle":
+                source = frames[int(i * step + step / 2)]
+            else:
+                source = max(window, key=lambda p: scores.get(p.name, 0.0))
             target = args.output / folder.name / source.name
             target.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(source, target)
             rows.append({"file_name": f"{folder.name}/{source.name}", "condition": folder.name,
-                         "source_path": str(source)})
+                         "source_path": str(source), "sharpness": f"{scores.get(source.name, 0.0):.1f}"})
 
     with open(args.output / "frames.csv", "w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["file_name", "condition", "source_path"])
+        writer = csv.DictWriter(handle, fieldnames=["file_name", "condition", "source_path", "sharpness"])
         writer.writeheader()
         writer.writerows(rows)
     print(f"Linked {len(rows)} frames into {args.output}")
